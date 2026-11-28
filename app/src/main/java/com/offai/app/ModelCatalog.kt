@@ -36,7 +36,7 @@ object ModelCatalog {
             fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
             sizeBytes = 1_600_000_000L,
             gated = false,
-            maxTokens = 2048,
+            maxTokens = 4096,
         ),
         CatalogModel(
             id = "gemma3n-e2b",
@@ -46,7 +46,7 @@ object ModelCatalog {
             fileName = "gemma-3n-E2B-it-int4.task",
             sizeBytes = 3_140_000_000L,
             gated = true,
-            maxTokens = 2048,
+            maxTokens = 4096,
         ),
     )
 

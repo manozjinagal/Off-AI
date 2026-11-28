@@ -20,6 +20,14 @@ For Gemma: sign in at huggingface.co, open the model page from the app ("Accept 
 
 You can also import any MediaPipe `.task` model file already on your phone.
 
+## Features
+
+- **Offline chat** with streaming replies, and a **Stop** button
+- **Voice**: tap 🎤 and talk; replies can be read aloud. **Hands-free** mode listens again after each answer. Uses the phone's own on-device speech engines.
+- **Saved chats**: every conversation is kept on the phone under *Chats*
+- **Formatting**: bold, lists, headings and code blocks with a Copy button
+- **Long chats**: when the model's memory fills up, it starts fresh with a short recap
+
 ## How it works
 
 - Engine: Google's MediaPipe LLM Inference (`tasks-genai`), GPU first with CPU fallback.
@@ -31,4 +39,5 @@ You can also import any MediaPipe `.task` model file already on your phone.
 
 - Skill packs (notes, coding, health) as small add-ons on one base model
 - Offline translation for Indian languages
-- Offline voice (Whisper + Kokoro)
+- v2.1: text from photos, PDF and Excel files
+- Voice pack with our own models (Whisper + Kokoro)

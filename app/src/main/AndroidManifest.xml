@@ -3,6 +3,18 @@
 
     <!-- Only used to download models. Chat itself never touches the internet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice input. Speech is turned into text on the phone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Lets the app find the phone's speech recognition and text-to-speech engines. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"

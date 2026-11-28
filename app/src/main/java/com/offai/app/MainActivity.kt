@@ -1,6 +1,8 @@
 package com.offai.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,6 +35,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +69,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
@@ -93,6 +105,7 @@ fun App(vm: MainViewModel = viewModel()) {
     when (vm.screen) {
         Screen.Models -> ModelsScreen(vm)
         Screen.Chat -> ChatScreen(vm)
+        Screen.History -> HistoryScreen(vm)
     }
 }
 
@@ -297,12 +310,25 @@ private fun TokenCard(token: String, onChange: (String) -> Unit, onOpenTokens: (
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(vm: MainViewModel) {
+    val context = LocalContext.current
     BackHandler { vm.screen = Screen.Models }
     var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val lastLength = vm.messages.lastOrNull()?.text?.length ?: 0
     LaunchedEffect(vm.messages.size, lastLength) {
         if (vm.messages.isNotEmpty()) listState.scrollToItem(vm.messages.lastIndex)
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startListening() else vm.voiceNotice = "Microphone permission is needed for voice."
+    }
+    fun onMic() {
+        when {
+            vm.listening -> vm.stopListening()
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED -> vm.startListening()
+            else -> micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     Scaffold(
@@ -322,7 +348,8 @@ fun ChatScreen(vm: MainViewModel) {
                     }
                 },
                 actions = {
-                    TextButton(onClick = vm::newChat, enabled = !vm.generating && !vm.loading) { Text("New chat") }
+                    TextButton(onClick = vm::newChat, enabled = !vm.loading) { Text("New") }
+                    TextButton(onClick = { vm.refreshChatList(); vm.screen = Screen.History }) { Text("Chats") }
                     TextButton(onClick = { vm.screen = Screen.Models }) { Text("Models") }
                 },
             )
@@ -343,7 +370,7 @@ fun ChatScreen(vm: MainViewModel) {
                     }
                     vm.messages.isEmpty() -> Text(
                         if (vm.activeModel == null) "Pick a model on the Models screen to start."
-                        else "Ask anything. Try airplane mode — it still works.",
+                        else "Type, or tap 🎤 and talk. It all works in airplane mode.",
                         modifier = Modifier.align(Alignment.Center).padding(24.dp),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -361,23 +388,79 @@ fun ChatScreen(vm: MainViewModel) {
                     }
                 }
             }
+
+            VoiceBar(vm)
+
             Row(
-                Modifier.fillMaxWidth().padding(8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                FilledTonalButton(
+                    onClick = { onMic() },
+                    enabled = vm.activeModel != null && !vm.loading && !vm.generating,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(52.dp),
+                ) { Text(if (vm.listening) "■" else "🎤", fontSize = 20.sp) }
+                Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Message") },
+                    value = if (vm.listening) vm.voiceDraft else input,
+                    onValueChange = { if (!vm.listening) input = it },
+                    placeholder = { Text(if (vm.listening) "Listening…" else "Message") },
                     modifier = Modifier.weight(1f),
                     maxLines = 5,
+                    readOnly = vm.listening,
                 )
-                Spacer(Modifier.padding(4.dp))
-                Button(
-                    onClick = { vm.send(input); input = "" },
-                    enabled = input.isNotBlank() && !vm.generating && !vm.loading && vm.activeModel != null,
-                ) { Text("Send") }
+                Spacer(Modifier.width(8.dp))
+                if (vm.generating || vm.speaking) {
+                    Button(
+                        onClick = vm::stop,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    ) { Text("Stop") }
+                } else {
+                    Button(
+                        onClick = { vm.send(input); input = "" },
+                        enabled = input.isNotBlank() && !vm.loading && vm.activeModel != null && !vm.listening,
+                    ) { Text("Send") }
+                }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceBar(vm: MainViewModel) {
+    val status = when {
+        vm.listening -> "Listening… tap ■ when you're done"
+        vm.speaking -> "Speaking…"
+        else -> vm.voiceNotice
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        if (status != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (vm.listening || vm.speaking) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!vm.listening && !vm.speaking) {
+                    TextButton(onClick = { vm.voiceNotice = null }) { Text("OK", fontSize = 12.sp) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = vm.readAloud,
+                onClick = { vm.updateReadAloud(!vm.readAloud) },
+                label = { Text("Read replies aloud") },
+            )
+            FilterChip(
+                selected = vm.handsFree,
+                onClick = { vm.updateHandsFree(!vm.handsFree) },
+                label = { Text("Hands-free") },
+            )
         }
     }
 }
@@ -401,12 +484,80 @@ private fun Bubble(m: ChatMessage, thinking: Boolean) {
     ) {
         Box(
             Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = if (m.fromUser) 300.dp else 360.dp)
                 .background(bg, RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             SelectionContainer {
-                Text(if (thinking) "Thinking…" else m.text, color = fg)
+                when {
+                    thinking -> Text("Thinking…", color = fg)
+                    m.fromUser || m.isError -> Text(m.text, color = fg)
+                    else -> MarkdownText(m.text, fg)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Chat history screen
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HistoryScreen(vm: MainViewModel) {
+    BackHandler { vm.screen = Screen.Chat }
+    val dateFormat = remember { SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Chats") },
+                actions = {
+                    TextButton(onClick = vm::newChat) { Text("New chat") }
+                    TextButton(onClick = { vm.screen = Screen.Chat }) { Text("Back") }
+                },
+            )
+        },
+    ) { inner ->
+        if (vm.chatList.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
+                Text("No saved chats yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(inner),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(vm.chatList, key = { it.id }) { c ->
+                    var confirm by remember { mutableStateOf(false) }
+                    Card(
+                        onClick = { vm.openChat(c.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = if (c.id == vm.chatId) CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        ) else CardDefaults.cardColors(),
+                    ) {
+                        Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                                Text(c.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                Text(
+                                    listOfNotNull(
+                                        c.model?.let { ModelCatalog.displayName(it) },
+                                        dateFormat.format(Date(c.updated)),
+                                        "${c.count} messages",
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (confirm) {
+                                TextButton(onClick = { confirm = false; vm.deleteChat(c.id) }) { Text("Delete?") }
+                                TextButton(onClick = { confirm = false }) { Text("No") }
+                            } else {
+                                TextButton(onClick = { confirm = true }) { Text("Delete") }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

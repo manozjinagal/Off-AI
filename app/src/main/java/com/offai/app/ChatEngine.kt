@@ -18,6 +18,11 @@ class ChatEngine(private val context: Context) {
         private set
     var backend: String = ""
         private set
+    var maxTokens: Int = 1024
+        private set
+
+    /** True from the moment a reply starts until the engine has fully finished it. */
+    val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Loads a model. Slow (a few seconds), so call it off the main thread. */
     fun load(file: File, maxTokens: Int, forceCpu: Boolean) {
@@ -44,6 +49,7 @@ class ChatEngine(private val context: Context) {
             throw FriendlyException("Couldn't load this model: ${lastError?.message ?: "unknown error"}")
         }
         loadedFile = file.name
+        this.maxTokens = maxTokens
         newSession()
     }
 
@@ -67,22 +73,39 @@ class ChatEngine(private val context: Context) {
      */
     fun generate(prompt: String, onPartial: (String) -> Unit, onDone: (Throwable?) -> Unit) {
         val s = session ?: return onDone(FriendlyException("No model loaded."))
+        // Wait (briefly) if a stopped reply is still winding down inside the engine.
+        var waited = 0
+        while (busy.get() && waited < 5000) {
+            Thread.sleep(50)
+            waited += 50
+        }
         try {
+            busy.set(true)
             s.addQueryChunk(prompt)
             val future = s.generateResponseAsync { partial, done ->
                 if (partial.isNotEmpty()) onPartial(partial)
-                if (done) onDone(null)
+                if (done) {
+                    busy.set(false)
+                    onDone(null)
+                }
             }
             future.addListener(Runnable {
                 try {
                     future.get()
                 } catch (t: Throwable) {
+                    busy.set(false)
                     onDone(t.cause ?: t)
                 }
             }, Executor { it.run() })
         } catch (t: Throwable) {
+            busy.set(false)
             onDone(t)
         }
+    }
+
+    /** Asks the engine to stop the reply it is writing. */
+    fun cancel() {
+        try { session?.cancelGenerateResponseAsync() } catch (_: Throwable) {}
     }
 
     fun close() {
