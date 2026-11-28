@@ -15,11 +15,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.core.content.FileProvider
+import java.io.File
 import java.util.concurrent.Executors
 
 enum class Screen { Models, Chat, History }
 
-data class ChatMessage(val fromUser: Boolean, val text: String, val isError: Boolean = false)
+data class ChatMessage(
+    val fromUser: Boolean,
+    val text: String,
+    val isError: Boolean = false,
+    /** A photo or PDF the user sent with this message, as text. */
+    val attachment: Attachment? = null,
+)
 
 data class Transfer(val key: String, val label: String, val done: Long, val total: Long) {
     val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
@@ -31,13 +39,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
     private val engine = ChatEngine(app)
     private val chats = ChatStore(app)
     private val voice = VoiceController(app, this)
+    private val docs = DocReader(app)
 
     // Model work runs on one thread so loads, replies and resets never overlap.
     private val engineThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     // Chat saving runs on its own thread, in order.
     private val saveThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
-    var screen by mutableStateOf(Screen.Models)
+    var screen by mutableStateOf(Screen.Chat)
     var hfToken by mutableStateOf(prefs.getString("hf_token", "") ?: "")
         private set
     var forceCpu by mutableStateOf(prefs.getBoolean("force_cpu", false))
@@ -77,6 +86,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
         private set
     var readAloud by mutableStateOf(prefs.getBoolean("read_aloud", false))
         private set
+
+    // Attachments (photo or PDF turned into text, waiting to be sent)
+    var attachment by mutableStateOf<Attachment?>(null)
+        private set
+    var reading by mutableStateOf<String?>(null)
+        private set
+    var attachNotice by mutableStateOf<String?>(null)
+    private var rawAttachment: Attachment? = null
+    private var readJob: Job? = null
 
     private var transferJob: Job? = null
     private var genId = 0
@@ -207,6 +225,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
                 withContext(engineThread) { engine.load(file, maxTokens, forceCpu) }
                 backend = engine.backend
                 prefs.edit().putString("last_model", fileName).apply()
+                rawAttachment?.let { attachment = fitted(it) }
             } catch (e: Exception) {
                 activeModel = null
                 messages.add(ChatMessage(false, e.message ?: "Couldn't load the model.", isError = true))
@@ -235,6 +254,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
             refreshChatList()
             return
         }
+        removeAttachment()
         messages.clear()
         messages.addAll(saved.messages)
         chatId = saved.id
@@ -276,11 +296,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
     // ---------------------------------------------------------------- sending
 
     fun send(text: String, spoken: Boolean = false) {
-        val userText = text.trim()
-        if (userText.isEmpty() || generating || loading || activeModel == null) return
+        val raw = rawAttachment
+        val userText = text.trim().ifEmpty {
+            when (raw?.kind) {
+                "photo" -> "What does this say? Give me a short summary."
+                "pdf" -> "Summarise this document in a few points."
+                else -> ""
+            }
+        }
+        if (userText.isEmpty() || generating || loading || activeModel == null || reading != null) return
+        val att = raw?.let { fitted(it) }
+        rawAttachment = null
+        attachment = null
+        attachNotice = null
 
         val history = messages.filter { !it.isError && it.text.isNotBlank() }
-        messages.add(ChatMessage(true, userText))
+        messages.add(ChatMessage(true, userText, attachment = att))
         messages.add(ChatMessage(false, ""))
         val replyIndex = messages.lastIndex
         generating = true
@@ -294,9 +325,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
         // Small models have a short memory. When it's nearly full, start a fresh session
         // and give it a short recap of the recent conversation instead.
         val maxTokens = engine.maxTokens
-        val needReset = !sessionFresh && tokensUsed + estimateTokens(userText) + 600 > maxTokens
+        val core = (att?.let { attachmentPrompt(it) } ?: "") + userText
+        val needReset = !sessionFresh && tokensUsed + estimateTokens(core) + 600 > maxTokens
         val replay = needReset || (sessionFresh && history.isNotEmpty())
-        val prompt = if (replay) buildRecap(history, maxTokens) + userText else userText
+        val prompt = if (replay) buildRecap(history, maxTokens, withNewFile = att != null) + core else core
         if (replay) tokensUsed = 0
         tokensUsed += estimateTokens(prompt)
         sessionFresh = false
@@ -371,22 +403,102 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
         refreshChatList()
     }
 
-    private fun estimateTokens(text: String) = text.length / 3 + 8
+    private fun estimateTokens(text: String) = DocReader.estimateTokens(text)
 
-    private fun buildRecap(history: List<ChatMessage>, maxTokens: Int): String {
-        val budget = (maxTokens * 3 * 0.4).toInt()
+    private fun attachmentPrompt(a: Attachment): String {
+        val what = if (a.kind == "photo") "a photo. This is the text read from it" else "a PDF document. This is its text"
+        val cut = if (a.warning != null) " (only the first part, it was too long)" else ""
+        return "I'm sharing $what$cut, from \"${a.name}\":\n\"\"\"\n${a.text}\n\"\"\"\n\n"
+    }
+
+    /**
+     * A short recap for a fresh session. If a file was shared earlier (and no new one is
+     * coming), its text is included again so follow-up questions still work.
+     */
+    private fun buildRecap(history: List<ChatMessage>, maxTokens: Int, withNewFile: Boolean): String {
+        val oldFile = if (withNewFile) null else history.lastOrNull { it.attachment != null }?.attachment
+        val fileText = oldFile?.let { DocReader.fit(it, maxTokens * 30 / 100, maxTokens, "").text }
+        val share = when {
+            withNewFile -> 0.15
+            fileText != null -> 0.12
+            else -> 0.4
+        }
+        val budget = (maxTokens * 3 * share).toInt()
         val parts = ArrayDeque<String>()
         var used = 0
         for (m in history.asReversed()) {
-            val line = (if (m.fromUser) "User: " else "Assistant: ") + m.text.take(1200)
+            val file = m.attachment?.let { "[shared \"${it.name}\"] " } ?: ""
+            val line = (if (m.fromUser) "User: " else "Assistant: ") + file + m.text.take(1200)
             if (used + line.length > budget) break
             parts.addFirst(line)
             used += line.length
         }
-        if (parts.isEmpty()) return ""
-        return "Here is our conversation so far, for context:\n" +
-            parts.joinToString("\n") +
-            "\n\nContinue the conversation. My new message is:\n"
+        if (parts.isEmpty() && fileText == null) return ""
+        val sb = StringBuilder()
+        if (oldFile != null && fileText != null) {
+            sb.append("Earlier I shared \"${oldFile.name}\". Its text:\n\"\"\"\n").append(fileText).append("\n\"\"\"\n\n")
+        }
+        if (parts.isNotEmpty()) sb.append("Here is our conversation so far, for context:\n").append(parts.joinToString("\n")).append("\n\n")
+        sb.append("Continue the conversation. My new message is:\n")
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- attachments
+
+    private fun docTokenBudget() = engine.maxTokens * 55 / 100
+
+    private fun fitted(a: Attachment) = DocReader.fit(
+        a, docTokenBudget(), engine.maxTokens, activeModel?.let { ModelCatalog.displayName(it) } ?: "the model",
+    )
+
+    /** A place for the camera app to save a photo. */
+    fun cameraUri(): Uri {
+        val app = getApplication<Application>()
+        val dir = File(app.cacheDir, "camera").apply { mkdirs() }
+        val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+        dir.listFiles()?.forEach { it.delete() } // old photos, already read
+        return FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+    }
+
+    fun attachPhoto(uri: Uri) = read("Reading text in photo…") { docs.readPhoto(uri) }
+
+    fun attachPdf(uri: Uri) = read("Opening PDF…") {
+        docs.readPdf(uri, docTokenBudget()) { page, count ->
+            viewModelScope.launch(Dispatchers.Main) { if (reading != null) reading = "Reading page $page of $count…" }
+        }
+    }
+
+    private fun read(label: String, work: () -> Attachment) {
+        if (reading != null) return
+        attachNotice = null
+        reading = label
+        readJob = viewModelScope.launch {
+            try {
+                val a = withContext(Dispatchers.IO) { work() }
+                rawAttachment = a
+                attachment = fitted(a)
+            } catch (e: CancellationException) {
+                // cancelled by the user
+            } catch (e: FriendlyException) {
+                attachNotice = e.message
+            } catch (e: Throwable) {
+                attachNotice = "Couldn't read that: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                reading = null
+                readJob = null
+            }
+        }
+    }
+
+    fun cancelReading() {
+        readJob?.cancel()
+        reading = null
+    }
+
+    fun removeAttachment() {
+        rawAttachment = null
+        attachment = null
+        attachNotice = null
     }
 
     // ---------------------------------------------------------------- voice
@@ -487,6 +599,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), VoiceController.L
 
     override fun onCleared() {
         voice.release()
+        docs.close()
         engine.close()
         engineThread.close()
         saveThread.close()

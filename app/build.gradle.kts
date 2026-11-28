@@ -39,6 +39,14 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    packaging {
+        resources.excludes += setOf(
+            "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+            "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+        )
+    }
 }
 
 dependencies {
@@ -54,4 +62,11 @@ dependencies {
     // Google's on-device LLM engine (runs Gemma, Qwen etc. fully offline)
     implementation("com.google.mediapipe:tasks-genai:0.10.24")
     implementation("com.google.guava:guava:33.3.1-android")
+
+    // v2.1: reading text from photos and PDFs, fully on the phone.
+    // ML Kit text recognition with the models bundled in the app (no download, works offline).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+    // PDF text extraction (scanned pages are rendered and read like photos).
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 }

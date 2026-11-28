@@ -139,7 +139,7 @@ fun inlineMarkdown(text: String, codeBackground: Color): AnnotatedString = build
 @Composable
 fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier) {
     val blocks = remember(text) { parseMarkdown(text) }
-    val codeBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+    val codeBg = colors.fill
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
@@ -182,7 +182,7 @@ private fun CodeBlock(block: MdBlock.Code) {
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { clipboard.setText(AnnotatedString(block.code)) }) {
-                Text("Copy", fontSize = 12.sp, color = Color(0xFF7FD1AE))
+                Text("Copy", fontSize = 12.sp, color = Color(0xFF64A8FF))
             }
         }
         Text(

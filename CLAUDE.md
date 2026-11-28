@@ -26,12 +26,14 @@ Instead of one large all-round model, users get one small base model plus lightw
 
 Known issue: the voice sounds robotic. Quick fix: set the phone's text-to-speech engine to Google Speech Services and install a high-quality voice.
 
-## Planned for v2.1
+**v2.1** (built, waiting for phone test)
 
-- Text from photos (offline ML Kit text recognition)
-- PDF files (text, or scanned pages via the photo reader)
-- Excel (.xlsx) and CSV files, with the app doing the maths, not the model
-- Warning when a document is too long for the model's memory
+- Text from photos: take a photo or pick one; offline ML Kit text recognition (Latin + Devanagari, models bundled in the APK)
+- PDF files: text inside the PDF (pdfbox-android); scanned pages are rendered and read like photos
+- Shows how much of the model's memory a file uses, and warns + cuts it down when it is too long
+- New Apple-inspired design: chat is the home screen, iOS-style colours, grouped Settings, swipe-to-delete Chats, typing dots, Copy under replies
+
+**Postponed (Manoz's call):** Excel (.xlsx) and CSV with the app doing the maths. Not needed while comparing models. When it comes back: read .xlsx with a small zip + XML parser (no Apache POI, too big), compute totals/averages/per-group sums in the app and give the model the finished numbers.
 
 ## Feature ideas to discuss
 
@@ -79,20 +81,21 @@ Note: this project was started in a Claude chat; the full plan also lives in the
 - Kotlin + Jetpack Compose, package com.offai.app, minSdk 26, arm64 only.
 - On-device AI: MediaPipe LLM Inference (com.google.mediapipe:tasks-genai 0.10.24), GPU first with CPU fallback.
 - Models are MediaPipe .task files from Hugging Face (litert-community), stored in the app's private storage. Gemma models are gated and need a Hugging Face token; Qwen 2.5 is not.
-- Main files: ModelCatalog.kt (model list), ModelStore.kt (download, resume, import), ChatEngine.kt (load, generate, cancel), MainViewModel.kt (state, recap when memory fills), VoiceController.kt (Android speech recognition + text-to-speech, hands-free), ChatStore.kt (chats saved as JSON), Markdown.kt (formatting + cleaning text for speech), MainActivity.kt (screens: Models, Chat, Chats).
+- Main files: ModelCatalog.kt (model list), ModelStore.kt (download, resume, import), ChatEngine.kt (load, generate, cancel), MainViewModel.kt (state, recap when memory fills, attachments), VoiceController.kt (Android speech recognition + text-to-speech, hands-free), ChatStore.kt (chats saved as JSON, including attached text), Markdown.kt (formatting + cleaning text for speech), DocReader.kt (photo OCR, PDF text, token estimate, fitting a file into memory).
+- UI files: Ui.kt (theme/colours, drawn icons, iOS-style building blocks), MainActivity.kt (navigation), ChatScreen.kt, SettingsScreen.kt (models, voice, token, advanced), ChatsScreen.kt.
+- A file uses at most ~55% of the model's memory; the rest is for the question and answer. When memory fills, the recap re-includes the last shared file (shortened) so follow-ups still work.
 - GitHub Actions (.github/workflows/build.yml) builds a debug APK on every push to main and publishes it as a release named build-N. A fixed keystore in app/debug.keystore lets new builds install over old ones.
 
 **Status**
 
 - v1 and v2.0 are built and tested on the phone. Qwen 2.5 runs fast on GPU and works in airplane mode. Voice works but sounds robotic; leave that for later.
+- v2.1 (photos, PDF, new design) is pushed; waiting for Manoz to test on the S25 Ultra.
 
-**Next task: v2.1**
+**Goal right now**
 
-- Text from photos with ML Kit text recognition (offline), including Devanagari.
-- PDF reading: text extraction, with scanned pages going through the photo reader.
-- Excel (.xlsx) and CSV: the app computes totals and averages itself and gives them to the model.
-- Warn the user when a file is too long for the model's memory and say how much was used.
-- Good candidates to add at the same time: personas (Coding helper, Study buddy, Health & nutrition) and Share to Off-AI from other apps.
+- First, a fully usable, good-looking offline AI app (Apple-inspired design) with the features above.
+- Then discuss models, skill packs, personas and the rest of the ideas list.
+- Excel/CSV is postponed until then.
 
 **Working style**
 

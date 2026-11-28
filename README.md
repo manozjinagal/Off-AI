@@ -27,6 +27,8 @@ You can also import any MediaPipe `.task` model file already on your phone.
 - **Saved chats**: every conversation is kept on the phone under *Chats*
 - **Formatting**: bold, lists, headings and code blocks with a Copy button
 - **Long chats**: when the model's memory fills up, it starts fresh with a short recap
+- **Photos**: tap **+** to take or choose a photo; the text in it (English or Hindi/Devanagari) is read on the phone
+- **PDFs**: tap **+** → PDF document; scanned pages are read like photos. The app shows how much of the model's memory the file uses and warns if it's too long
 
 ## How it works
 
@@ -39,5 +41,5 @@ You can also import any MediaPipe `.task` model file already on your phone.
 
 - Skill packs (notes, coding, health) as small add-ons on one base model
 - Offline translation for Indian languages
-- v2.1: text from photos, PDF and Excel files
+- Excel and CSV files, with the app doing the maths
 - Voice pack with our own models (Whisper + Kokoro)

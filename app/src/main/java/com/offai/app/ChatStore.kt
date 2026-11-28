@@ -24,7 +24,12 @@ class ChatStore(context: Context) {
         val title = messages.first { it.fromUser }.text.lineSequence().first().take(60)
         val arr = JSONArray()
         messages.forEach { m ->
-            arr.put(JSONObject().put("u", m.fromUser).put("t", m.text).put("e", m.isError))
+            val o = JSONObject().put("u", m.fromUser).put("t", m.text).put("e", m.isError)
+            m.attachment?.let { a ->
+                o.put("a", JSONObject().put("n", a.name).put("k", a.kind).put("i", a.info).put("x", a.text)
+                    .put("p", a.memoryPercent).put("w", a.warning ?: ""))
+            }
+            arr.put(o)
         }
         val json = JSONObject()
             .put("id", id)
@@ -42,7 +47,17 @@ class ChatStore(context: Context) {
         val arr = json.getJSONArray("messages")
         val messages = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            ChatMessage(o.getBoolean("u"), o.getString("t"), o.optBoolean("e", false))
+            val a = o.optJSONObject("a")?.let { j ->
+                Attachment(
+                    name = j.optString("n", "File"),
+                    kind = j.optString("k", "pdf"),
+                    info = j.optString("i", ""),
+                    text = j.optString("x", ""),
+                    memoryPercent = j.optInt("p", 0),
+                    warning = j.optString("w", "").ifBlank { null },
+                )
+            }
+            ChatMessage(o.getBoolean("u"), o.getString("t"), o.optBoolean("e", false), a)
         }
         SavedChat(id, json.optString("model").takeIf { it.isNotBlank() && it != "null" }, messages)
     } catch (_: Exception) {
